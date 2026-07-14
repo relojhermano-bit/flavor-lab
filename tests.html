@@ -1,0 +1,113 @@
+<!DOCTYPE html><html><head><meta charset="utf8"></head>
+<body><iframe id="f" style="width:390px;height:1200px"></iframe>
+<script>
+const results = [];
+const ok = (name, cond) => results.push((cond ? 'PASS ' : 'FAIL ') + name);
+const f = document.getElementById('f');
+localStorage.removeItem('flavorlab.v1');
+f.addEventListener('load', () => setTimeout(run, 500));
+f.src = 'index.html';
+function run(){
+  const W = f.contentWindow, D = f.contentDocument, L = W.__lab;
+  try {
+    ok('seed: 4 recipes', L.DB.recipes.length === 4);
+    ok('seed: 2 beans', L.DB.beans.length === 2);
+
+    // --- select bean + 375 recipe, scale dose 15 -> 30 ---
+    const iceRec = L.DB.recipes.find(r => r.type === 'ice');
+    const b0 = L.DB.beans[0];
+    W.selectBean(b0.id);
+    W.selectRecipe(iceRec.id);
+    ok('dose defaults to 15', L.UI.dose === 15);
+    W.setDose(30);
+    ok('dose UI shows 30', D.getElementById('dose-val').textContent === '30');
+    const plan = W.computePlan(iceRec, 30);
+    ok('scaled water 300g', plan.totalWater === 300);
+    ok('scaled ice 200g', plan.ice === 200);
+    ok('scaled cum steps 60/200/300', JSON.stringify(plan.steps.map(s => s.cum)) === '[60,200,300]');
+    ok('scaled pours 60/140/100', JSON.stringify(plan.steps.map(s => s.pour)) === '[60,140,100]');
+    ok('ratio 1:10', plan.ratio === 10);
+    ok('roast tag colored', !!D.querySelector('.roast-tag.light'));
+
+    // --- timer flow: ready stage first, countdown only after beginTimer ---
+    W.startBrew();
+    ok('ready stage shown first', L.TM.ready === true && !D.getElementById('tm-ready').classList.contains('hidden'));
+    ok('countdown not running in ready', D.getElementById('tm-live').classList.contains('hidden'));
+    ok('ready shows scaled water 300', D.getElementById('rd-spec').textContent.includes('300'));
+    ok('ready shows ice hint 200g', D.getElementById('rd-hint').textContent.includes('200'));
+    ok('ready lists all steps', D.getElementById('rd-steps').children.length === 3);
+    W.beginTimer();
+    ok('timer active', L.TM.active === true && L.TM.ready === false);
+    ok('boundaries 30/80/120', JSON.stringify(L.TM.boundaries) === '[30,80,120]');
+    ok('overlay shown', D.getElementById('timer-overlay').classList.contains('show'));
+    ok('step1 target 60g', D.getElementById('tm-target').textContent.includes('60'));
+    W.skipStep(); W.skipStep();
+    ok('on step 3', D.getElementById('tm-stepno').textContent.includes('#3'));
+    ok('step3 target 300g', D.getElementById('tm-target').textContent.includes('300'));
+    W.togglePause();
+    ok('paused', L.TM.pausedAt !== null);
+    W.togglePause();
+    W.skipStep();
+    ok('brew finished', L.TM.finished === true);
+    ok('done panel visible', !D.getElementById('tm-done').classList.contains('hidden'));
+    ok('deduct defaults to dose', L.TM.deduct === 30);
+    W.nudgeDeduct(2);
+    W.finishBrew(true);
+    ok('stock deducted 200-32=168', L.DB.beans[0].stock === 168);
+    ok('log entry created', L.DB.log.length === 1 && L.DB.log[0].deducted === 32);
+    const persisted = JSON.parse(f.contentWindow.localStorage.getItem('flavorlab.v1'));
+    ok('persisted stock 168', persisted.beans[0].stock === 168);
+    ok('overlay closed', !D.getElementById('timer-overlay').classList.contains('show'));
+
+    // --- bean CRUD ---
+    W.openBeanEdit();
+    D.getElementById('bf-name').value = '测试豆 巴拿马 瑰夏';
+    D.getElementById('bf-stock').value = '100';
+    W.saveBean();
+    ok('bean added (3 total)', L.DB.beans.length === 3 && L.DB.beans[0].name === '测试豆 巴拿马 瑰夏');
+    W.openBeanEdit(L.DB.beans[0].id);
+    W.bumpStock(50);
+    W.saveBean();
+    ok('restocked to 150 via quick chips', L.DB.beans[0].stock === 150);
+
+    // --- recipe paper (read view) ---
+    W.openRecipeView(iceRec.id);
+    const paperTxt = D.getElementById('sheet-body').textContent;
+    ok('paper shows name/steps/notes', paperTxt.includes('375') && paperTxt.includes('闷蒸') && paperTxt.includes('调整建议'));
+    ok('paper variant applied', D.getElementById('sheet').classList.contains('sheet--paper'));
+    W.brewFromView(iceRec.id);
+    ok('brew-this selects recipe on brew tab', L.UI.recipeId === iceRec.id && L.UI.tab === 'brew');
+    ok('selected menu row highlighted', !!D.querySelector('#brew-recipe-list .menu-row.selected'));
+
+    // --- recipe editor ---
+    W.openRecipeEdit();
+    D.getElementById('rf-name').value = '测试方案';
+    D.getElementById('rf-dose').value = '15';
+    W.addRecStep();
+    W.recStepField(2, 'name', '等待滴滤');
+    W.recStepField(2, 'seconds', '45');
+    W.saveRecipe();
+    const nr = L.DB.recipes.find(r => r.name === '测试方案');
+    ok('recipe saved with 3 steps', !!nr && nr.steps.length === 3);
+    ok('targets ratio 2 & 15 & null', nr && nr.steps[0].target === 2 && nr.steps[1].target === 15 && nr.steps[2].target === null);
+
+    // --- delete recipe via dialog ---
+    W.deleteRecipe(nr.id);
+    setTimeout(() => {
+      D.getElementById('dialog-ok').click();
+      setTimeout(() => {
+        ok('recipe deleted', !L.DB.recipes.find(r => r.name === '测试方案'));
+        ok('journal stats show 1 brew', D.getElementById('log-stats').textContent.includes('1'));
+        finish();
+      }, 150);
+    }, 350);
+  } catch(e) {
+    results.push('EXCEPTION ' + e.message);
+    finish();
+  }
+  function finish(){
+    const fails = results.filter(r => !r.startsWith('PASS'));
+    document.title = (fails.length ? 'FAILED ' + fails.length : 'ALL PASS') + ' / ' + results.length + ' :: ' + results.join(' ;; ');
+  }
+}
+</script></body></html>

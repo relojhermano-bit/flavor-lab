@@ -3,6 +3,10 @@
 单文件手冲咖啡助手：选豆子 → 选方案 → 按粉量自动缩放各段注水 → 分段倒计时跟做 → 一键扣减豆子库存。
 零依赖、无服务器、数据全部存在浏览器本地（localStorage）。
 
+<p align="center">
+  <img src="docs/images/flavor-lab-mobile.jpg" alt="FLAVOR LAB 在手机上的冲煮界面" width="520">
+</p>
+
 ## 怎么用
 
 **电脑上试用**：直接双击打开 `index.html`，或在本目录运行 `python3 -m http.server 8123` 后访问 `http://localhost:8123`。
